@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Conectar Dispositivo ADB
+Comment=Gerencia e conecta dispositivos via ADB Wireless e scrcpy
+Exec=/home/jeronimo/.local/bin/conectar-dispositivo
+Icon=phone
+Terminal=false
+Categories=Utility;

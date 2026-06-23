@@ -1,0 +1,4 @@
+# Ignorar arquivos locais de configuração e logs
+devices.conf
+*.log
+.DS_Store
