@@ -2,8 +2,11 @@
 Type=Application
 Version=1.0
 Name=Conectar Dispositivo ADB
-Comment=Gerencia e conecta dispositivos via ADB Wireless e scrcpy
+GenericName=ADB Wireless Manager
+Comment=Painel Web para pareamento QR/Código ADB Wireless e scrcpy 5.1
 Exec=/home/jeronimo/.local/bin/conectar-dispositivo
 Icon=phone
 Terminal=false
-Categories=Utility;
+Categories=Utility;Development;
+Keywords=adb;android;scrcpy;tablet;celular;espelhar;wireless;qr;
+StartupWMClass=brave-127.0.0.1__-Default

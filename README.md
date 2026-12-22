@@ -1,56 +1,27 @@
-# 📱 ADB Wireless Manager & scrcpy Launcher
+# 📱 ADB Wireless Manager v2 (Web UI + QR Code + scrcpy 5.1)
 
-Ferramenta leve e dinâmica em Shell Script para gerenciar conexões **ADB Wireless** e iniciar o **scrcpy** de forma concorrente em sistemas Linux/Wayland (otimizada para o compositor **Niri** e launcher **Wofi**).
-
----
+Gerenciador local em **Python (stdlib) + HTML/CSS/JS** para conectar dispositivos Android via **ADB Wireless** e abrir o **scrcpy 5.1** com perfis salvos por dispositivo, pareamento automático por **QR Code** e guia visual de pareamento por código.
 
 ## 🚀 Funcionalidades
+- **Interface Web dedicada** (`http://127.0.0.1:18770`), lançada pelo Wofi (`Conectar Dispositivo ADB`) em modo WebApp (`brave --app=...`).
+- **Pareamento por QR Code (Zero digitação):** gera QR nativo `WIFI:T:ADB;S:...;P:...;;` via `qrencode` e escuta o mDNS (`_adb-tls-pairing._tcp`) automaticamente para executar `adb pair`.
+- **Pareamento guiado por código (6 dígitos):** instruções permanentes na tela + botão de auto-detecção da porta de pareamento na rede.
+- **Radar mDNS unificado:** cruza dispositivos salvos com `_adb-tls-connect._tcp` sem duplicação, com fallback opcional via `nmap`.
+- **Perfis `scrcpy 5.1` por dispositivo:** Espelhar (`--turn-screen-off`, `--stay-awake`, `--keyboard=uhid` pt-BR), Display Virtual (`--new-display`), Modo Câmera/OBS (`--video-source=camera --v4l2-sink=/dev/video10`) e Só Áudio (`--no-video`).
+- **Multi-sessão real:** abra Tablet e Celular simultaneamente e gerencie cada janela ou conexão ADB no painel.
+- **Console de Diagnóstico:** histórico colapsável dos comandos executados.
 
-- **Menu Principal Dinâmico (Wofi):** Lista dispositivos salvos de forma interativa.
-- **Pareamento Automatizado (ADB Pair):** Abre caixas de diálogo gráficas nativas no Wayland para entrada de código e porta de pareamento.
-- **Autodetecção de Portas (nmap):** Varre o dispositivo e localiza a porta dinâmica ativa para conexão rápida.
-- **Gerenciamento no Menu (GUI):** Opções gráficas para `+ Adicionar Novo Dispositivo` e `- Remover Dispositivo` sem precisar tocar no código.
-- **Sem Dados Privados no Repositório:** A lista de dispositivos e IPs fica armazenada localmente em `~/.config/adb-wireless-manager/devices.conf`, garantindo que você possa compartilhar este repositório no GitHub sem expor sua rede pessoal!
-- **Instâncias Concorrentes:** Suporta abrir telas de múltiplos dispositivos ao mesmo tempo.
-
----
-
-## 🛠️ Dependências
-
-Certifique-se de que os pacotes abaixo estão instalados no seu sistema:
-
+## 🛠️ Instalação
 ```bash
-# No Arch Linux/CachyOS:
-sudo pacman -S android-tools nmap wofi scrcpy libnotify
-```
-
----
-
-## 📦 Instalação
-
-1. Clone o repositório em uma pasta local.
-2. Dê permissão de execução e rode o script de instalação:
-
-```bash
-chmod +x install.sh
 ./install.sh
 ```
 
-O instalador:
-1. Copia o script para `~/.local/bin/conectar-dispositivo`.
-2. Cria o atalho de aplicativo em `~/.local/share/applications/conectar-dispositivo.desktop` (permitindo abrir via Wofi pesquisando por "Conectar Dispositivo ADB").
-3. Limpa atalhos antigos obsoletos (`conectar-moto`, `conectar-taablet.desktop`, etc.).
+## 🔧 Comandos auxiliares
+- `conectar-dispositivo` — Sobe o servidor (se necessário) e abre o Web App.
+- `conectar-dispositivo --status` — Verifica se o servidor está online.
+- `conectar-dispositivo --stop` — Encerra o servidor em segundo plano.
+- `conectar-dispositivo --wofi` — Abre a versão legada em Wofi.
 
----
-
-## ⚙️ Configuração Local
-
-Os dados dos seus dispositivos são salvos no arquivo de texto simples:
-`~/.config/adb-wireless-manager/devices.conf`
-
-Formato:
-```text
-Nome_Dispositivo|Endereço_IP
-```
-
-*Nota: Você pode gerenciar esse arquivo manualmente ou usar as opções dinâmicas diretamente no menu do Wofi!*
+## 📚 Material de Estudo Associado
+Guia completo de Engenharia Web construído a partir deste projeto:
+`02_Cérebro/📖 Estudos/🧠 Guia_Completo_Engenharia_Web_ADB_Manager.md` (Vault MultiPurpose).

@@ -1,192 +1,58 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # ==============================================================================
-# ADB Wireless Manager & scrcpy Launcher
+# ADB Wireless Manager v2 — Launcher (Wofi / CLI -> Web App Local)
 # ==============================================================================
-# Autor: Antigravity AI
-# Descrição: Gerencia conexões ADB Wireless dinamicamente usando wofi e nmap.
-#            Suporta pareamento automático (adb pair) e adição/remoção de IPs.
-# ==============================================================================
+set -euo pipefail
 
-CONFIG_DIR="$HOME/.config/adb-wireless-manager"
-CONFIG_FILE="$CONFIG_DIR/devices.conf"
+APP_DIR="/home/jeronimo/G-Sync/06_Projetos/adb-wireless-manager"
+HOST="127.0.0.1"
+PORT="18770"
+URL="http://${HOST}:${PORT}"
+LOG_FILE="/tmp/adb_wireless_manager.log"
 
-# --- Dependências ---
-verificar_dependencias() {
-    local deps=("adb" "nmap" "wofi" "scrcpy" "notify-send")
-    local em_falta=()
-    for dep in "${deps[@]}"; do
-        if ! command -v "$dep" &>/dev/null; then
-            em_falta+=("$dep")
-        fi
-    done
-    if [ ${#em_falta[@]} -ne 0 ]; then
-        notify-send "ADB Manager" "Erro: Dependências ausentes: ${em_falta[*]}"
-        exit 1
-    fi
-}
-
-# --- Inicialização ---
-inicializar_config() {
-    mkdir -p "$CONFIG_DIR"
-    if [ ! -f "$CONFIG_FILE" ]; then
-        # Pré-popula com os dispositivos conhecidos (Tablet e Moto)
-        cat <<EOF > "$CONFIG_FILE"
-Tablet|192.168.0.196
-Moto G04s|192.168.0.245
-EOF
-    fi
-}
-
-# --- Conectar e Abrir scrcpy ---
-conectar_e_abrir() {
-    local nome="$1"
-    local ip="$2"
-    local porta="$3"
-    
-    notify-send "ADB" "Conectando a $nome ($ip:$porta)..."
-    
-    if timeout 5s adb connect "$ip:$porta"; then
-        notify-send "scrcpy" "$nome conectado! Abrindo tela..."
-        # Executa concorrentemente e com título descritivo
-        scrcpy -s "$ip:$porta" --video-bit-rate=4M --max-fps=60 --window-title="$nome ($ip:$porta)"
-        
-        # Limpeza após fechar a janela do scrcpy
-        adb disconnect "$ip:$porta"
-        notify-send "scrcpy" "Sessão encerrada e conexão limpa para $nome"
-    else
-        notify-send "Erro ADB" "Falha ao conectar em $nome ($ip:$porta)"
-    fi
-}
-
-# --- Fluxo de Pareamento (ADB Pair) ---
-realizar_pareamento() {
-    local nome="$1"
-    local ip="$2"
-    
-    local porta_pair
-    porta_pair=$(wofi --show dmenu --prompt "Digite a porta de pareamento para $nome (ex: 40561):")
-    [ -z "$porta_pair" ] && exit 0
-
-    local codigo_pair
-    codigo_pair=$(wofi --show dmenu --prompt "Digite o código de pareamento (6 dígitos):")
-    [ -z "$codigo_pair" ] && exit 0
-
-    notify-send "ADB Pair" "Pareando com $nome ($ip:$porta_pair)..."
-    
-    local retorno
-    retorno=$(echo "$codigo_pair" | adb pair "$ip:$porta_pair" 2>&1)
-    
-    if echo "$retorno" | grep -q "Successfully paired"; then
-        notify-send "ADB Pair" "Pareamento concluído com sucesso para $nome!"
-        
-        # Realiza nova busca automática para a porta de depuração
-        notify-send "ADB Scan" "Buscando porta de conexão..."
-        local portas_abertas
-        portas_abertas=$(nmap -p 30000-65535 --open "$ip" -n -Pn | awk '/tcp open/ {print $1}' | cut -d'/' -f1)
-        
-        if [ -n "$portas_abertas" ]; then
-            local escolha
-            escolha=$(echo "$portas_abertas" | wofi --show dmenu --prompt "Selecione a porta de conexão:")
-            [ -n "$escolha" ] && conectar_e_abrir "$nome" "$ip" "$escolha"
-        else
-            local porta_con
-            porta_con=$(wofi --show dmenu --prompt "Nenhuma porta detectada. Digite manualmente:")
-            [ -n "$porta_con" ] && conectar_e_abrir "$nome" "$ip" "$porta_con"
-        fi
-    else
-        notify-send "Erro ADB" "Falha ao parear $nome:\n$retorno"
-        exit 1
-    fi
-}
-
-# --- Gerenciamento de Dispositivos ---
-adicionar_dispositivo() {
-    local novo_nome
-    novo_nome=$(wofi --show dmenu --prompt "Digite o nome do novo dispositivo:")
-    [ -z "$novo_nome" ] && exit 0
-    
-    local novo_ip
-    novo_ip=$(wofi --show dmenu --prompt "Digite o endereço IP:")
-    [ -z "$novo_ip" ] && exit 0
-    
-    echo "${novo_nome}|${novo_ip}" >> "$CONFIG_FILE"
-    notify-send "ADB Manager" "Dispositivo $novo_nome ($novo_ip) adicionado!"
-    exec "$0" # Reinicia o script para atualizar o menu
-}
-
-remover_dispositivo() {
-    local lista_formatada
-    lista_formatada=$(awk -F'|' '{print $1 " (" $2 ")"}' "$CONFIG_FILE")
-    local selecao
-    selecao=$(echo "$lista_formatada" | wofi --show dmenu --prompt "Selecione o dispositivo a remover:")
-    [ -z "$selecao" ] && exit 0
-    
-    local nome_rem
-    nome_rem=$(echo "$selecao" | sed -r 's/ \([0-9\.]+\)//')
-    
-    local temp_file
-    temp_file=$(mktemp)
-    grep -v "^${nome_rem}|" "$CONFIG_FILE" > "$temp_file"
-    mv "$temp_file" "$CONFIG_FILE"
-    
-    notify-send "ADB Manager" "Dispositivo $nome_rem removido."
-    exec "$0"
-}
-
-# --- Main Flow ---
-verificar_dependencias
-inicializar_config
-
-# Monta menu dinamicamente
-LISTA_WOFI=""
-while IFS='|' read -r nome ip; do
-    [ -z "$nome" ] && continue
-    LISTA_WOFI+="${nome} (${ip})\n"
-done < "$CONFIG_FILE"
-
-LISTA_WOFI+="+ Adicionar Novo Dispositivo\n- Remover Dispositivo"
-
-SELECAO=$(echo -e "$LISTA_WOFI" | wofi --show dmenu --prompt "Selecione o dispositivo ADB:")
-
-[ -z "$SELECAO" ] && exit 0
-
-case "$SELECAO" in
-    "+ Adicionar Novo Dispositivo")
-        adicionar_dispositivo
+case "${1:-}" in
+    --wofi)
+        exec "$HOME/.local/bin/conectar-dispositivo-wofi.bak"
         ;;
-    "- Remover Dispositivo")
-        remover_dispositivo
+    --stop)
+        pkill -f "$APP_DIR/server.py" && echo "Servidor encerrado." || echo "Servidor não estava rodando."
+        exit 0
         ;;
-    *)
-        # Extrai nome e IP do item selecionado
-        NOME=$(echo "$SELECAO" | sed -r 's/ \([0-9\.]+\)//')
-        IP=$(echo "$SELECAO" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+')
-        
-        # Inicia varredura
-        notify-send "ADB Scan" "Buscando portas em $NOME ($IP)..."
-        PORTAS_ABERTAS=$(nmap -p 30000-65535 --open "$IP" -n -Pn | awk '/tcp open/ {print $1}' | cut -d'/' -f1)
-        
-        if [ -z "$PORTAS_ABERTAS" ]; then
-            OPCOES_CON=$(echo -e "Realizar Pareamento (ADB Pair)\nDigitar Porta Manualmente")
-            ESCOLHA_CON=$(echo "$OPCOES_CON" | wofi --show dmenu --prompt "Nenhuma porta detectada para $NOME:")
+    --status)
+        if curl -sf "${URL}/api/health" >/dev/null 2>&1; then
+            echo "Online em ${URL}"
         else
-            OPCOES_CON=$(echo -e "$PORTAS_ABERTAS\nRealizar Pareamento (ADB Pair)\nDigitar Porta Manualmente")
-            ESCOLHA_CON=$(echo "$OPCOES_CON" | wofi --show dmenu --prompt "Selecione a porta para $NOME:")
+            echo "Offline"
         fi
-        
-        [ -z "$ESCOLHA_CON" ] && exit 0
-        
-        case "$ESCOLHA_CON" in
-            "Realizar Pareamento (ADB Pair)")
-                realizar_pareamento "$NOME" "$IP"
-                ;;
-            "Digitar Porta Manualmente")
-                PORTA_MANUAL=$(wofi --show dmenu --prompt "Digite a porta de conexão:")
-                [ -n "$PORTA_MANUAL" ] && conectar_e_abrir "$NOME" "$IP" "$PORTA_MANUAL"
-                ;;
-            *)
-                conectar_e_abrir "$NOME" "$IP" "$ESCOLHA_CON"
-                ;;
-        esac
+        exit 0
         ;;
 esac
+
+# Sobe o servidor Python em segundo plano caso não esteja respondendo
+if ! curl -sf "${URL}/api/health" >/dev/null 2>&1; then
+    setsid -f /usr/bin/python3 "$APP_DIR/server.py" --host "$HOST" --port "$PORT" >"$LOG_FILE" 2>&1
+
+    # Aguarda até 3s o endpoint /api/health ficar pronto
+    for _ in $(seq 1 30); do
+        if curl -sf "${URL}/api/health" >/dev/null 2>&1; then
+            break
+        fi
+        sleep 0.1
+    done
+fi
+
+if ! curl -sf "${URL}/api/health" >/dev/null 2>&1; then
+    notify-send -u critical "ADB Wireless Manager" "Falha ao iniciar servidor local. Verifique $LOG_FILE"
+    exit 1
+fi
+
+# Abre em modo WebApp dedicado (janela limpa sem barra de abas/URL)
+if command -v brave &>/dev/null; then
+    exec brave --app="${URL}"
+elif command -v chromium &>/dev/null; then
+    exec chromium --app="${URL}"
+elif command -v google-chrome &>/dev/null; then
+    exec google-chrome --app="${URL}"
+else
+    exec xdg-open "${URL}"
+fi

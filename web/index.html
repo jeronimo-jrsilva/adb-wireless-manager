@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ADB Wireless Manager</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- TOPBAR -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">ADB</div>
+        <div>
+          <h1>ADB Wireless Manager</h1>
+          <p class="subtitle">Conexão sem fio, pareamento guiado por QR Code e perfis <code>scrcpy 5.1</code></p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span id="server-pill" class="pill pill-muted">Verificando servidor...</span>
+        <button id="btn-refresh" class="btn btn-secondary" title="Atualizar radar mDNS e status">
+          ↻ Atualizar Radar
+        </button>
+        <button id="btn-add-device" class="btn btn-secondary">
+          + Novo Dispositivo
+        </button>
+        <button id="btn-open-pair" class="btn btn-primary">
+          📷 Parear Dispositivo
+        </button>
+      </div>
+    </header>
+
+    <!-- BANNER DE ALERTAS / FEEDBACK GLOBAL -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <!-- SESSÕES ATIVAS (MULTI-SESSÃO) -->
+    <section id="sessions-section" class="panel sessions-panel hidden">
+      <div class="panel-header">
+        <h2>🟢 Sessões Ativas (Multi-sessão)</h2>
+        <span id="sessions-count" class="badge badge-live">0 ativas</span>
+      </div>
+      <div id="sessions-list" class="sessions-list"></div>
+    </section>
+
+    <!-- DISPOSITIVOS SALVOS -->
+    <main class="main-content">
+      <section class="section-block">
+        <div class="section-header">
+          <div>
+            <h2>Meus Dispositivos</h2>
+            <p class="section-desc">
+              Cada aparelho salva seu próprio perfil padrão (modo, bitrate, tela apagada e teclado pt-BR UHID).
+            </p>
+          </div>
+          <span id="last-scan" class="muted-meta">Radar: —</span>
+        </div>
+
+        <div id="devices-grid" class="devices-grid">
+          <div class="empty-state">Carregando dispositivos...</div>
+        </div>
+      </section>
+
+      <!-- DISPOSITIVOS DESCOBERTOS NA REDE (AINDA NÃO SALVOS) -->
+      <section id="discovered-section" class="section-block hidden">
+        <div class="section-header">
+          <div>
+            <h2>⚡ Encontrados na Rede (mDNS)</h2>
+            <p class="section-desc">
+              Aparelhos com <strong>Depuração por Wi-Fi</strong> ativa que ainda não estão na sua lista salva.
+            </p>
+          </div>
+        </div>
+        <div id="discovered-grid" class="devices-grid"></div>
+      </section>
+
+      <!-- CONSOLE DE DIAGNÓSTICO (COLAPSÁVEL) -->
+      <section class="panel console-panel">
+        <details id="console-details">
+          <summary class="console-summary">
+            <span>🖥️ Console de Diagnóstico (ADB / mDNS / scrcpy)</span>
+            <span class="console-summary-right">
+              <span id="log-count" class="badge">0 eventos</span>
+              <button type="button" id="btn-clear-logs" class="btn btn-ghost btn-xs">Limpar</button>
+            </span>
+          </summary>
+          <div id="logs-list" class="logs-list"></div>
+        </details>
+      </section>
+    </main>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- MODAL 1: PAREAMENTO GUIADO (QR CODE + CÓDIGO 6 DÍGITOS)             -->
+  <!-- =================================================================== -->
+  <div id="pair-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pair-modal-title">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="pair-modal-title">Parear Novo Dispositivo Android</h2>
+          <p class="modal-sub">
+            Leia com calma — estas instruções ficam fixas na tela até você concluir.
+          </p>
+        </div>
+        <button id="btn-close-pair" class="btn-icon" aria-label="Fechar modal">✕</button>
+      </div>
+
+      <!-- ABAS DO MODAL DE PAREAMENTO -->
+      <div class="tabs" role="tablist">
+        <button id="tab-qr" class="tab active" role="tab" aria-selected="true">
+          📷 Via QR Code <span class="tab-tag">Recomendado</span>
+        </button>
+        <button id="tab-code" class="tab" role="tab" aria-selected="false">
+          🔢 Via Código de 6 Dígitos
+        </button>
+      </div>
+
+      <!-- CONTEÚDO ABA 1: QR CODE -->
+      <div id="pane-qr" class="tab-pane">
+        <div class="pair-grid">
+          <div class="steps-card">
+            <h3>Passo a passo no celular ou tablet</h3>
+            <ol class="guide-steps">
+              <li>
+                <strong>Mesma rede Wi-Fi:</strong> confirme que o Android está na mesma rede do PC.
+              </li>
+              <li>
+                Abra <strong>Configurações → Sistema → Opções do desenvolvedor</strong>
+                <span class="step-hint">(em Samsung/Motorola costuma ficar no final de Configurações).</span>
+              </li>
+              <li>
+                Ative e <strong>toque em cima do texto "Depuração por Wi-Fi"</strong> para abrir a tela interna.
+              </li>
+              <li>
+                Toque em <strong>"Parear dispositivo com código QR"</strong> e aponte a câmera para o QR ao lado.
+              </li>
+            </ol>
+
+            <div class="info-callout">
+              <strong>Como funciona:</strong> assim que a câmera ler o QR Code, o Android anuncia o pareamento na rede local (mDNS) e este painel executa o <code>adb pair</code> automaticamente — zero digitação!
+            </div>
+          </div>
+
+          <div class="qr-card">
+            <div id="qr-box" class="qr-box">
+              <div class="qr-placeholder">Gerando QR Code...</div>
+            </div>
+
+            <div id="qr-status-box" class="status-banner status-info">
+              <span id="qr-status-text">Preparando sessão QR...</span>
+              <span id="qr-timer" class="qr-timer">120s</span>
+            </div>
+
+            <div class="qr-actions">
+              <button id="btn-qr-regen" class="btn btn-secondary">↻ Gerar Novo QR</button>
+              <button id="btn-qr-cancel" class="btn btn-ghost">Cancelar espera</button>
+            </div>
+
+            <!-- PAINEL PÓS-PAREAMENTO QR -->
+            <div id="qr-success-box" class="success-next hidden">
+              <h4>✅ Dispositivo pareado com sucesso!</h4>
+              <p id="qr-success-info"></p>
+              <div class="inline-form">
+                <input id="qr-save-name" type="text" placeholder="Apelido (ex: Tablet, Moto G04s)" />
+                <button id="btn-qr-save-connect" class="btn btn-primary">Salvar e Conectar</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- CONTEÚDO ABA 2: CÓDIGO 6 DÍGITOS -->
+      <div id="pane-code" class="tab-pane hidden">
+        <div class="pair-grid">
+          <div class="steps-card">
+            <h3>Onde encontrar cada número no Android</h3>
+            <ol class="guide-steps">
+              <li>
+                Vá em <strong>Configurações → Opções do desenvolvedor → Depuração por Wi-Fi</strong>.
+              </li>
+              <li>
+                Toque em <strong>"Parear dispositivo com código de pareamento"</strong>.
+              </li>
+              <li>
+                Vai abrir uma caixinha no Android mostrando dois dados:
+                <ul>
+                  <li><strong>Código de pareamento de Wi-Fi:</strong> <code>6 dígitos</code></li>
+                  <li><strong>Endereço IP e porta:</strong> ex. <code>192.168.0.71:39421</code></li>
+                </ul>
+              </li>
+              <li>
+                <strong>Mantenha essa caixinha aberta</strong> na tela do Android enquanto clica em <em>Parear Agora</em> aqui no PC.
+              </li>
+            </ol>
+
+            <div class="warn-callout">
+              <strong>⚠️ Atenção (erro mais comum):</strong> use a <strong>Porta de Pareamento</strong> exibida dentro da caixinha do código (e <em>não</em> a porta da tela principal de Depuração por Wi-Fi).
+            </div>
+          </div>
+
+          <div class="form-card">
+            <div class="detect-bar">
+              <div>
+                <strong>Descoberta rápida na rede</strong>
+                <p class="field-hint">Com a tela de código aberta no Android, clique ao lado para preencher IP e Porta sozinho.</p>
+              </div>
+              <button type="button" id="btn-detect-pair-port" class="btn btn-secondary btn-sm">
+                🔍 Auto-detectar
+              </button>
+            </div>
+            <div id="detected-pair-list" class="detected-chips hidden"></div>
+
+            <form id="pair-code-form" class="stack-form">
+              <div class="field">
+                <label for="pair-name">Apelido do dispositivo</label>
+                <input id="pair-name" type="text" placeholder="Ex: Moto G04s ou Tablet" />
+              </div>
+
+              <div class="field-row">
+                <div class="field">
+                  <label for="pair-ip">Endereço IP</label>
+                  <input id="pair-ip" type="text" required placeholder="192.168.0.71" autocomplete="off" />
+                </div>
+                <div class="field">
+                  <label for="pair-port">Porta de Pareamento (5 dígitos)</label>
+                  <input id="pair-port" type="text" required placeholder="Ex: 39421" inputmode="numeric" autocomplete="off" />
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="pair-code-input">Código de Pareamento (6 dígitos)</label>
+                <input id="pair-code-input" class="input-code" type="text" required maxlength="8" placeholder="000000" inputmode="numeric" autocomplete="off" />
+              </div>
+
+              <button type="submit" id="btn-submit-pair-code" class="btn btn-primary btn-full">
+                🔗 Parear Agora
+              </button>
+            </form>
+
+            <div id="pair-code-result" class="status-banner hidden"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- MODAL 2: ADICIONAR / EDITAR DISPOSITIVO                             -->
+  <!-- =================================================================== -->
+  <div id="device-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="device-modal-title">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h2 id="device-modal-title">Novo Dispositivo</h2>
+        <button id="btn-close-device" class="btn-icon" aria-label="Fechar modal">✕</button>
+      </div>
+
+      <form id="device-form" class="stack-form">
+        <input type="hidden" id="dev-id" />
+
+        <div class="field">
+          <label for="dev-name">Nome / Apelido</label>
+          <input id="dev-name" type="text" required placeholder="Ex: Tablet S9 ou Moto G04s" />
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="dev-ip">Endereço IP local</label>
+            <input id="dev-ip" type="text" required placeholder="192.168.0.71" />
+          </div>
+          <div class="field">
+            <label for="dev-icon">Tipo</label>
+            <select id="dev-icon">
+              <option value="phone">📱 Celular</option>
+              <option value="tablet">📟 Tablet</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="dev-notes">Observações (opcional)</label>
+          <input id="dev-notes" type="text" placeholder="Ex: IP fixo no roteador" />
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" id="btn-cancel-device" class="btn btn-ghost">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Salvar Dispositivo</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
