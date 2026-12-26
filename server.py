@@ -72,6 +72,8 @@ STATE_LOCK = threading.Lock()
 ACTIVE_SESSIONS: Dict[str, Dict[str, Any]] = {}
 SESSION_PROCS: Dict[str, subprocess.Popen] = {}
 EVENT_LOGS: collections.deque = collections.deque(maxlen=250)
+MDNS_CACHE_TTL = 90.0
+MDNS_CACHE: Dict[Tuple[str, int], Dict[str, Any]] = {}
 
 QR_LOCK = threading.Lock()
 QR_SESSION: Dict[str, Any] = {
@@ -294,15 +296,43 @@ def parse_avahi_output(raw: str) -> List[Dict[str, Any]]:
     return results
 
 
+def update_mdns_cache(services: List[Dict[str, Any]]) -> None:
+    """Atualiza cache em memória de serviços mDNS vistos recentemente (evita piscar no ?fast=1)."""
+    now = time.time()
+    with STATE_LOCK:
+        for svc in services:
+            ip = svc.get("ip")
+            port = svc.get("port")
+            if ip and isinstance(port, int):
+                MDNS_CACHE[(ip, port)] = {**svc, "_seen_at": now}
+        expired = [k for k, v in MDNS_CACHE.items() if now - v.get("_seen_at", 0.0) > MDNS_CACHE_TTL]
+        for k in expired:
+            MDNS_CACHE.pop(k, None)
+
+
+def get_cached_mdns() -> List[Dict[str, Any]]:
+    """Retorna serviços _adb-tls-connect._tcp vistos dentro do TTL."""
+    now = time.time()
+    with STATE_LOCK:
+        expired = [k for k, v in MDNS_CACHE.items() if now - v.get("_seen_at", 0.0) > MDNS_CACHE_TTL]
+        for k in expired:
+            MDNS_CACHE.pop(k, None)
+        return [{k: v for k, v in entry.items() if k != "_seen_at"} for entry in MDNS_CACHE.values()]
+
+
 def discover_mdns(service_type: str = "_adb-tls-connect._tcp", timeout: float = 1.6) -> List[Dict[str, Any]]:
     """Descobre serviços ADB via Avahi/mDNS na rede local."""
     if not shutil.which("avahi-browse"):
-        return []
+        return get_cached_mdns() if service_type == "_adb-tls-connect._tcp" else []
     _, out, _ = run_cmd(
         ["avahi-browse", "-t", service_type, "-r", "-p"],
         timeout=timeout,
     )
-    return parse_avahi_output(out)
+    parsed = parse_avahi_output(out)
+    if service_type == "_adb-tls-connect._tcp":
+        update_mdns_cache(parsed)
+        return get_cached_mdns()
+    return parsed
 
 
 def list_adb_connected() -> List[Dict[str, str]]:
@@ -736,7 +766,7 @@ def disconnect_target(target: str) -> Dict[str, Any]:
 def build_state(run_discovery: bool = True) -> Dict[str, Any]:
     cleanup_dead_sessions()
     saved_devices = ensure_config()
-    mdns_connect = discover_mdns("_adb-tls-connect._tcp", timeout=1.5) if run_discovery else []
+    mdns_connect = discover_mdns("_adb-tls-connect._tcp", timeout=1.5) if run_discovery else get_cached_mdns()
     adb_connected = list_adb_connected()
 
     # Índices por IP
@@ -929,6 +959,11 @@ class ADBRequestHandler(BaseHTTPRequestHandler):
             use_nmap = bool(body.get("use_nmap", False))
             mdns = discover_mdns("_adb-tls-connect._tcp", timeout=2.0)
             nmap_ports = scan_nmap_ports(ip) if (use_nmap and IP_REGEX.match(ip)) else []
+            if nmap_ports:
+                update_mdns_cache([
+                    {"ip": ip, "port": p, "service_name": "nmap", "friendly_name": f"Android ({ip.split('.')[-1]})"}
+                    for p in nmap_ports
+                ])
             self._send_json(
                 {
                     "ok": True,
@@ -1001,8 +1036,17 @@ class ADBRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": "IP inválido."}, HTTPStatus.BAD_REQUEST)
                 return
 
-            # Se porta não foi informada, tenta resolver rapidamente via mDNS
+            # Se porta não foi informada, tenta resolver via ADB já conectado -> cache mDNS -> scan mDNS ao vivo
             port: Optional[int] = int(port_raw) if port_raw.isdigit() else None
+            if not port:
+                for ad in list_adb_connected():
+                    if ad["is_wireless"] and ad["ip"] == ip and ad["port"].isdigit():
+                        port = int(ad["port"])
+                        break
+            if not port:
+                cached_hits = [h for h in get_cached_mdns() if h["ip"] == ip]
+                if cached_hits:
+                    port = cached_hits[0]["port"]
             if not port:
                 hits = [h for h in discover_mdns("_adb-tls-connect._tcp", timeout=1.6) if h["ip"] == ip]
                 if hits:

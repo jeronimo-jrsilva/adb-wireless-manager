@@ -3,8 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ADB Wireless Manager</title>
+  <title>ADB Wireless Manager • @jero.labs</title>
   <link rel="stylesheet" href="/styles.css" />
+  <script>
+    (function () {
+      var t = localStorage.getItem("adb_manager_theme_v1") || localStorage.getItem("jero_hub_theme_v1") || "obsidian";
+      document.documentElement.setAttribute("data-theme", t);
+    })();
+  </script>
 </head>
 <body>
   <div class="app-shell">
@@ -13,13 +19,22 @@
       <div class="brand">
         <div class="brand-badge" aria-hidden="true">ADB</div>
         <div>
-          <h1>ADB Wireless Manager</h1>
-          <p class="subtitle">Conexão sem fio, pareamento guiado por QR Code e perfis <code>scrcpy 5.1</code></p>
+          <div class="brand-title-row">
+            <h1>ADB Wireless Manager</h1>
+            <span class="ver-badge">@jero.labs</span>
+          </div>
+          <p class="subtitle">Conexão sem fio, pareamento QR Code e perfis <code>scrcpy</code></p>
         </div>
       </div>
 
       <div class="topbar-actions">
         <span id="server-pill" class="pill pill-muted">Verificando servidor...</span>
+        <a href="http://127.0.0.1:8080/" class="btn btn-ghost btn-sm" title="Voltar ao Jero Hub">
+          ← Jero Hub
+        </a>
+        <button id="btn-toggle-theme" class="btn btn-ghost btn-sm" title="Alternar Obsidian (Escuro) / Creme SIRA (Claro)">
+          ☀️ Creme
+        </button>
         <button id="btn-refresh" class="btn btn-secondary" title="Atualizar radar mDNS e status">
           ↻ Atualizar Radar
         </button>

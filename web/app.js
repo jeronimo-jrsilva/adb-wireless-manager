@@ -12,6 +12,8 @@ const state = {
   autoRefreshTimer: null,
   activePairTab: "qr",
   lastQrPaired: null,
+  loadSeq: 0,
+  isLoading: false,
 };
 
 // ---------------------------------------------------------------------------
@@ -67,6 +69,9 @@ function escapeHtml(str) {
 // ---------------------------------------------------------------------------
 
 async function loadState({ fast = false, quiet = false } = {}) {
+  if (quiet && state.isLoading) return;
+  const seq = ++state.loadSeq;
+  state.isLoading = true;
   const btn = document.getElementById("btn-refresh");
   if (!quiet) {
     btn.disabled = true;
@@ -74,14 +79,19 @@ async function loadState({ fast = false, quiet = false } = {}) {
   }
   try {
     const { data } = await apiFetch(`/api/state${fast ? "?fast=1" : ""}`);
+    if (seq !== state.loadSeq) return;
     state.data = data;
     renderAll();
   } catch (err) {
+    if (seq !== state.loadSeq) return;
     const pill = document.getElementById("server-pill");
     pill.className = "pill badge-offline";
     pill.textContent = "Servidor offline";
     if (!quiet) showToast("Não foi possível conectar ao servidor local.", "err");
   } finally {
+    if (seq === state.loadSeq) {
+      state.isLoading = false;
+    }
     if (!quiet) {
       btn.disabled = false;
       btn.textContent = "↻ Atualizar Radar";
@@ -746,26 +756,39 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   // Salvar e conectar pós-QR
-  document.getElementById("btn-qr-save-connect").addEventListener("click", async () => {
+  document.getElementById("btn-qr-save-connect").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
     const qr = state.lastQrPaired;
-    if (!qr || !qr.paired_ip) return;
-    const name = document.getElementById("qr-save-name").value.trim() || `Android (${qr.paired_ip.split(".").pop()})`;
-    const saved = await apiFetch("/api/devices", {
-      method: "POST",
-      body: { name, ip: qr.paired_ip },
-    });
-    const devId = saved.data?.id || "";
-    const conn = await apiFetch("/api/connect", {
-      method: "POST",
-      body: { device_id: devId, name, ip: qr.paired_ip, port: qr.connect_port || "" },
-    });
-    if (conn.data.ok) {
-      showToast(`${name} salvo e aberto!`, "ok");
-      closePairModal();
-      loadState({ quiet: true });
-    } else {
-      showToast(conn.data.error || "Salvo, mas não foi possível abrir scrcpy ainda.", "warn", 6000);
-      loadState({ quiet: true });
+    if (!qr || !qr.paired_ip) {
+      showToast("Nenhum pareamento QR recente ativo. Use o card do dispositivo ou gere um novo QR.", "warn", 5000);
+      return;
+    }
+    btn.disabled = true;
+    const origText = btn.textContent;
+    btn.textContent = "⏳ Conectando...";
+    try {
+      const name = document.getElementById("qr-save-name").value.trim() || `Android (${qr.paired_ip.split(".").pop()})`;
+      const saved = await apiFetch("/api/devices", {
+        method: "POST",
+        body: { name, ip: qr.paired_ip },
+      });
+      const devId = saved.data?.id || "";
+      const conn = await apiFetch("/api/connect", {
+        method: "POST",
+        body: { device_id: devId, name, ip: qr.paired_ip, port: qr.connect_port || "" },
+      });
+      if (conn.data.ok) {
+        showToast(`${name} salvo e aberto!`, "ok");
+        closePairModal();
+        loadState({ quiet: true });
+      } else {
+        showToast(conn.data.error || "Salvo, mas informe a porta no card principal para abrir o scrcpy.", "warn", 6500);
+        closePairModal();
+        loadState({ quiet: true });
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = origText;
     }
   });
 
@@ -887,6 +910,22 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!document.getElementById("pair-modal").classList.contains("hidden")) closePairModal();
       if (!document.getElementById("device-modal").classList.contains("hidden")) closeDeviceModal();
     }
+  });
+
+  // Alternância de tema Obsidian (@jero.labs) ↔ Editorial Creme (SIRA v2)
+  const themeBtn = document.getElementById("btn-toggle-theme");
+  function syncThemeButton() {
+    if (!themeBtn) return;
+    const cur = document.documentElement.getAttribute("data-theme") || "obsidian";
+    themeBtn.textContent = cur === "creme" ? "🌙 Obsidian" : "☀️ Creme";
+  }
+  syncThemeButton();
+  themeBtn?.addEventListener("click", () => {
+    const cur = document.documentElement.getAttribute("data-theme") || "obsidian";
+    const next = cur === "creme" ? "obsidian" : "creme";
+    document.documentElement.setAttribute("data-theme", next);
+    localStorage.setItem("adb_manager_theme_v1", next);
+    syncThemeButton();
   });
 
   // Carga inicial + auto-refresh suave de sessões/radar a cada 8s (sem atrapalhar digitação)
