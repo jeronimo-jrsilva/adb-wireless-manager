@@ -789,6 +789,9 @@ def build_state(run_discovery: bool = True) -> Dict[str, Any]:
 
     saved_ips = set()
     enriched_saved: List[Dict[str, Any]] = []
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    now_ts = time.time()
+    config_dirty = False
 
     for dev in saved_devices:
         ip = dev["ip"]
@@ -812,6 +815,16 @@ def build_state(run_discovery: bool = True) -> Dict[str, Any]:
         else:
             status = "offline"
 
+        if status in ("mirroring", "connected", "online"):
+            prev_ts = float(dev.get("last_active_ts") or 0)
+            if now_ts - prev_ts >= 60:
+                dev["last_active_at"] = now_iso
+                dev["last_active_ts"] = int(now_ts)
+                config_dirty = True
+        if adb_hit and adb_hit.get("model") and dev.get("model") != adb_hit["model"]:
+            dev["model"] = adb_hit["model"]
+            config_dirty = True
+
         enriched_saved.append(
             {
                 **dev,
@@ -825,14 +838,37 @@ def build_state(run_discovery: bool = True) -> Dict[str, Any]:
             }
         )
 
+    if config_dirty:
+        try:
+            save_devices(saved_devices)
+        except Exception:
+            pass
+
+    # Ordena: 1o ativos (mirroring -> connected -> online) -> 2o mais recentemente ativos
+    status_rank = {"mirroring": 0, "connected": 1, "online": 2, "offline": 3}
+    enriched_saved.sort(
+        key=lambda d: (
+            status_rank.get(d.get("status", "offline"), 9),
+            -float(d.get("last_active_ts") or 0),
+            (d.get("name") or "").lower(),
+        )
+    )
+
     # Dispositivos encontrados via mDNS que ainda não estão salvos em devices.json
     discovered_unsaved: List[Dict[str, Any]] = []
+    saved_by_model = {
+        str(d.get("model") or "").strip().lower(): d
+        for d in enriched_saved
+        if str(d.get("model") or "").strip()
+    }
     for ip, hits in mdns_by_ip.items():
         if ip in saved_ips:
             continue
         first = hits[0]
         ports = sorted({h["port"] for h in hits})
         display_name = first["friendly_name"] or f"Android ({ip.split('.')[-1]})"
+        disc_model = adb_by_ip[ip]["model"] if ip in adb_by_ip else ""
+        matched_dev = saved_by_model.get(disc_model.lower()) if disc_model else None
         discovered_unsaved.append(
             {
                 "id": f"mdns-{ip.replace('.', '-')}",
@@ -846,7 +882,9 @@ def build_state(run_discovery: bool = True) -> Dict[str, Any]:
                 "detected_ports": ports,
                 "suggested_port": ports[0],
                 "adb_serial": adb_by_ip[ip]["serial"] if ip in adb_by_ip else None,
-                "adb_model": adb_by_ip[ip]["model"] if ip in adb_by_ip else "",
+                "adb_model": disc_model,
+                "matched_saved_id": matched_dev["id"] if matched_dev else None,
+                "matched_saved_name": matched_dev["name"] if matched_dev else None,
                 "sessions": sessions_by_ip.get(ip, []),
             }
         )
@@ -866,6 +904,116 @@ def build_state(run_discovery: bool = True) -> Dict[str, Any]:
         "qr": get_qr_status(),
         "logs": logs_list,
     }
+
+
+def ensure_target_connected(name: str, ip: str, port_raw: str = "") -> Tuple[Optional[str], Optional[str]]:
+    """Garante conexão ADB para (ip, port) e retorna (target, erro)."""
+    if not IP_REGEX.match(ip):
+        return None, "IP inválido."
+    ensure_adb_server()
+
+    # 1) Verifica se já há conexão ADB ativa para este IP
+    for ad in list_adb_connected():
+        if ad["is_wireless"] and ad["ip"] == ip and ad["state"] == "device":
+            return ad["serial"], None
+
+    # 2) Resolve porta: explícita -> cache mDNS -> scan mDNS ao vivo
+    port: Optional[int] = int(port_raw) if str(port_raw).isdigit() else None
+    if not port:
+        cached = [h for h in get_cached_mdns() if h["ip"] == ip]
+        if cached:
+            port = cached[0]["port"]
+    if not port:
+        hits = [h for h in discover_mdns("_adb-tls-connect._tcp", timeout=1.6) if h["ip"] == ip]
+        if hits:
+            port = hits[0]["port"]
+    if not port:
+        return None, f"Nenhuma porta ADB ativa encontrada para {name} ({ip}). Verifique Depuração por Wi-Fi."
+
+    target = f"{ip}:{port}"
+    rc, out, err = run_cmd(["adb", "connect", target], timeout=10.0)
+    combined = "\n".join(x for x in [out, err] if x).strip()
+    if rc != 0 or ("connected" not in combined.lower() and "already connected" not in combined.lower()):
+        return None, combined or f"Falha ao conectar ADB em {target}."
+    return target, None
+
+
+def run_device_action(name: str, ip: str, port_raw: str, action: str) -> Dict[str, Any]:
+    target, err = ensure_target_connected(name, ip, port_raw)
+    if err or not target:
+        return {"ok": False, "error": err or "Dispositivo não conectado."}
+
+    if action == "wakeup":
+        rc, out, serr = run_cmd(["adb", "-s", target, "shell", "input", "keyevent", "KEYCODE_WAKEUP"], timeout=8.0)
+        if rc == 0:
+            add_log("ok", f"Tela acordada em {name} ({target})")
+            return {"ok": True, "message": f"☀️ Tela acordada em {name}!"}
+        return {"ok": False, "error": serr or out or "Falha ao acordar tela."}
+
+    if action == "media_scan":
+        script = (
+            "content call --uri content://media/external/file --method scan_volume --arg external_primary >/dev/null 2>&1 || true; "
+            "for vol in /storage/[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]-*; do "
+            "[ -d \"$vol\" ] || continue; "
+            "vid=$(basename \"$vol\" | tr 'A-F' 'a-f'); "
+            "content call --uri content://media/external/file --method scan_volume --arg \"$vid\" >/dev/null 2>&1 || true; "
+            "echo \"scanned:$vid\"; "
+            "done; echo \"scanned:external_primary\""
+        )
+        rc, out, serr = run_cmd(["adb", "-s", target, "shell", script], timeout=45.0)
+        if rc == 0:
+            vols = [ln.split(":", 1)[1] for ln in out.splitlines() if ln.startswith("scanned:")]
+            add_log("ok", f"MediaStore reescaneado em {name} ({', '.join(vols) or 'ok'})")
+            return {"ok": True, "message": f"🔄 MediaStore atualizado em {name} ({', '.join(vols) or 'interno + SD'})!"}
+        return {"ok": False, "error": serr or out or "Falha ao reescanear MediaStore."}
+
+    if action == "screenshot":
+        posts_dir = Path.home() / "Imagens" / "Posts"
+        posts_dir.mkdir(parents=True, exist_ok=True)
+        slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", name).strip("_") or "Android"
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        out_file = posts_dir / f"Android_{slug}_{ts}.png"
+        try:
+            proc = subprocess.run(
+                ["adb", "-s", target, "exec-out", "screencap", "-p"],
+                capture_output=True,
+                timeout=15.0,
+            )
+            if proc.returncode != 0 or len(proc.stdout) < 1000 or not proc.stdout.startswith(b"\x89PNG"):
+                msg = proc.stderr.decode(errors="ignore").strip() or "Captura vazia (app pode estar bloqueando screenshot com FLAG_SECURE)."
+                add_log("err", f"Falha ao capturar screenshot de {name}", msg)
+                return {"ok": False, "error": msg}
+            out_file.write_bytes(proc.stdout)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+        copied = False
+        if shutil.which("wl-copy"):
+            try:
+                cp = subprocess.Popen(
+                    ["wl-copy", "--type", "image/png"],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    close_fds=True,
+                )
+                assert cp.stdin is not None
+                cp.stdin.write(proc.stdout)
+                cp.stdin.close()
+                copied = True
+            except Exception:
+                copied = False
+
+        add_log("ok", f"Screenshot salvo: {out_file.name}", str(out_file))
+        return {
+            "ok": True,
+            "path": str(out_file),
+            "filename": out_file.name,
+            "copied_clipboard": copied,
+            "message": f"📸 Print salvo em ~/Imagens/Posts/{out_file.name}" + (" (copiado pro clipboard!)" if copied else ""),
+        }
+
+    return {"ok": False, "error": f"Ação desconhecida: {action}"}
 
 
 # ---------------------------------------------------------------------------
@@ -952,7 +1100,97 @@ class ADBRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        # Upload binário de APK (antes do _read_json_body!)
+        if path == "/api/device/install-apk":
+            ip = (qs.get("ip") or [""])[0].strip()
+            port_raw = (qs.get("port") or [""])[0].strip()
+            name = (qs.get("name") or ["Android"])[0].strip()
+            raw_fname = (qs.get("filename") or ["app.apk"])[0].strip()
+            safe_fname = re.sub(r"[^a-zA-Z0-9._-]+", "_", Path(raw_fname).name) or "app.apk"
+            if not safe_fname.lower().endswith(".apk"):
+                self._send_json({"ok": False, "error": "Envie um arquivo .apk válido."}, HTTPStatus.BAD_REQUEST)
+                return
+
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = 0
+            if length <= 0 or length > 450 * 1024 * 1024:
+                self._send_json({"ok": False, "error": "Tamanho do APK inválido (máx. 450 MB)."}, HTTPStatus.BAD_REQUEST)
+                return
+
+            tmp_dir = Path("/tmp/adb_apk_uploads")
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            tmp_apk = tmp_dir / f"{secrets.token_hex(4)}_{safe_fname}"
+            try:
+                remaining = length
+                with open(tmp_apk, "wb") as fh:
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(remaining, 256 * 1024))
+                        if not chunk:
+                            break
+                        fh.write(chunk)
+                        remaining -= len(chunk)
+
+                target, err = ensure_target_connected(name, ip, port_raw)
+                if err or not target:
+                    self._send_json({"ok": False, "error": err or "Dispositivo não conectado."}, HTTPStatus.BAD_GATEWAY)
+                    return
+
+                add_log("info", f"Instalando APK {safe_fname} em {name} ({target})...")
+                rc, out, serr = run_cmd(["adb", "-s", target, "install", "-r", str(tmp_apk)], timeout=180.0)
+                combined = "\n".join(x for x in [out, serr] if x).strip()
+                if rc == 0 and "success" in combined.lower():
+                    add_log("ok", f"APK {safe_fname} instalado em {name}!", combined)
+                    self._send_json({"ok": True, "message": f"📦 {safe_fname} instalado com sucesso em {name}!", "output": combined})
+                else:
+                    add_log("err", f"Falha ao instalar APK {safe_fname} em {name}", combined)
+                    self._send_json({"ok": False, "error": combined or "Falha no adb install.", "output": combined}, HTTPStatus.BAD_GATEWAY)
+            finally:
+                try:
+                    if tmp_apk.exists():
+                        tmp_apk.unlink()
+                except OSError:
+                    pass
+            return
+
         body = self._read_json_body()
+
+        if path == "/api/device/action":
+            ip = str(body.get("ip") or "").strip()
+            port_raw = str(body.get("port") or "").strip()
+            name = str(body.get("name") or "Android").strip()
+            action = str(body.get("action") or "").strip()
+            res = run_device_action(name, ip, port_raw, action)
+            self._send_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_GATEWAY)
+            return
+
+        if path == "/api/devices/update-ip":
+            dev_id = str(body.get("device_id") or "").strip()
+            new_ip = str(body.get("new_ip") or "").strip()
+            if not dev_id or not IP_REGEX.match(new_ip):
+                self._send_json({"ok": False, "error": "device_id ou novo IP inválido."}, HTTPStatus.BAD_REQUEST)
+                return
+            devices = ensure_config()
+            target_dev = next((d for d in devices if d["id"] == dev_id), None)
+            if not target_dev:
+                self._send_json({"ok": False, "error": "Dispositivo salvo não encontrado."}, HTTPStatus.NOT_FOUND)
+                return
+            old_ip = target_dev["ip"]
+            # Remove eventual card duplicado que já tinha o new_ip (exceto o proprio)
+            devices = [d for d in devices if d["id"] == dev_id or d["ip"] != new_ip]
+            for d in devices:
+                if d["id"] == dev_id:
+                    d["ip"] = new_ip
+                    d["last_active_at"] = datetime.now().isoformat(timespec="seconds")
+                    d["last_active_ts"] = int(time.time())
+                    break
+            save_devices(devices)
+            add_log("ok", f"IP atualizado (Anti-DHCP): {target_dev['name']} ({old_ip} → {new_ip})")
+            self._send_json({"ok": True, "message": f"IP de {target_dev['name']} atualizado: {old_ip} → {new_ip}!"})
+            return
 
         if path == "/api/scan":
             ip = str(body.get("ip") or "").strip()
@@ -994,6 +1232,7 @@ class ADBRequestHandler(BaseHTTPRequestHandler):
             for idx, existing in enumerate(devices):
                 if (dev_id and existing["id"] == dev_id) or (not dev_id and existing["ip"] == ip):
                     devices[idx] = {
+                        **existing,
                         "id": existing["id"],
                         "name": name,
                         "ip": ip,

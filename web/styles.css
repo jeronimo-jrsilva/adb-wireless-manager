@@ -824,6 +824,123 @@ code {
   padding-left: 64px;
 }
 
+/* ---------- ATALHOS SCRCPY & LAST SEEN ---------- */
+.shortcuts-body {
+  border-top: 1px solid var(--border);
+  padding: 13px 16px 14px;
+  background: var(--inset-bg);
+}
+
+.shortcuts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px;
+}
+
+.shortcut-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.shortcut-item span {
+  color: var(--muted);
+  font-size: 11.8px;
+}
+
+.shortcut-item kbd,
+.profile-hint-line kbd {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  color: var(--accent-ink);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.shortcuts-tip {
+  margin: 10px 0 0;
+  font-size: 11.8px;
+  color: var(--muted);
+}
+
+.profile-hint-line {
+  font-size: 11.2px;
+  color: var(--muted);
+  padding-top: 4px;
+  border-top: 1px dashed var(--border);
+}
+
+.last-seen-tag {
+  color: var(--muted);
+  font-size: 11.2px;
+}
+
+.audio-mode-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.audio-mode-hint code,
+.profile-hint-line code {
+  white-space: normal;
+  word-break: break-word;
+}
+
+.quick-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--inset-bg);
+  border: 1px solid var(--border);
+}
+
+.quick-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-right: 2px;
+}
+
+.dhcp-merge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+}
+
+.dhcp-select {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-strong);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
 /* ---------- MODALS ---------- */
 .modal-backdrop {
   position: fixed;

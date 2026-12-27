@@ -209,6 +209,19 @@ function getEffectivePort(dev) {
   return dev.suggested_port ? String(dev.suggested_port) : "";
 }
 
+function formatLastActive(dev) {
+  if (dev.status === "mirroring" || dev.status === "connected" || dev.status === "online") {
+    return "ativo agora";
+  }
+  const ts = Number(dev.last_active_ts || 0);
+  if (!ts) return "sem registro recente";
+  const diffSec = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+  if (diffSec < 60) return "visto há instantes";
+  if (diffSec < 3600) return `visto há ${Math.floor(diffSec / 60)} min`;
+  if (diffSec < 86400) return `visto há ${Math.floor(diffSec / 3600)}h`;
+  return `visto há ${Math.floor(diffSec / 86400)}d`;
+}
+
 function statusBadgeHtml(status) {
   const map = {
     mirroring: ["badge-mirroring", "🔵 Espelhando"],
@@ -227,9 +240,9 @@ function renderProfileControls(dev, prof) {
   if (mode === "audio_only") {
     return `
       <div class="profile-options">
-        <span class="field-hint">
-          🔊 Reproduz apenas o áudio do Android nos alto-falantes/fone do PC (<code>--no-video --no-control</code>).
-        </span>
+        <p class="audio-mode-hint">
+          🔊 Envia apenas o áudio do Android para os alto-falantes/fone do PC (sem vídeo e sem controle • <code>--no-video</code>).
+        </p>
       </div>
     `;
   }
@@ -295,9 +308,9 @@ function renderProfileControls(dev, prof) {
           <input type="checkbox" data-prof-bool="uhid_keyboard" ${prof.uhid_keyboard ? "checked" : ""} />
           Teclado pt-BR (UHID)
         </label>
-        <label class="toggle-label">
+        <label class="toggle-label" title="Mantém o som tocando apenas no Android (--no-audio)">
           <input type="checkbox" data-prof-bool="no_audio" ${prof.no_audio ? "checked" : ""} />
-          Sem áudio
+          Não puxar áudio pro PC
         </label>
       </div>
       <div class="compact-selects">
@@ -338,6 +351,9 @@ function renderProfileControls(dev, prof) {
               </label>`
         }
       </div>
+      <div class="profile-hint-line">
+        💡 Mudanças de tela/áudio valem na próxima abertura do <code>scrcpy</code> (ao vivo: <kbd>Alt+Shift+O</kbd> religa a tela).
+      </div>
     </div>
   `;
 }
@@ -348,6 +364,8 @@ function renderDevicesGrid(containerId, devices, isSavedList) {
     grid.innerHTML = `<div class="empty-state">Nenhum dispositivo cadastrado. Clique em <strong>+ Novo Dispositivo</strong> ou <strong>📷 Parear Dispositivo</strong>.</div>`;
     return;
   }
+
+  const savedOffline = (state.data?.devices || []).filter((d) => d.status === "offline");
 
   grid.innerHTML = devices
     .map((dev) => {
@@ -361,6 +379,32 @@ function renderDevicesGrid(containerId, devices, isSavedList) {
         .map((p) => `<button type="button" class="chip" data-pick-port="${p}">${p}</button>`)
         .join("");
 
+      let dhcpBlock = "";
+      if (!isSavedList) {
+        if (dev.matched_saved_id) {
+          dhcpBlock = `
+            <div class="dhcp-merge-row">
+              <span class="field-hint">💡 Mesmo modelo de <strong>${escapeHtml(dev.matched_saved_name)}</strong> (IP mudou no DHCP?)</span>
+              <button type="button" class="btn btn-secondary btn-xs" data-dhcp-update="${escapeHtml(dev.matched_saved_id)}">
+                🔄 Atualizar IP de ${escapeHtml(dev.matched_saved_name)}
+              </button>
+            </div>
+          `;
+        } else if (savedOffline.length > 0) {
+          dhcpBlock = `
+            <div class="dhcp-merge-row">
+              <span class="field-hint">🔄 IP mudou no DHCP?</span>
+              <select class="dhcp-select" data-dhcp-select>
+                ${savedOffline.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)} (${escapeHtml(s.ip)})</option>`).join("")}
+              </select>
+              <button type="button" class="btn btn-secondary btn-xs" data-dhcp-apply>
+                Atualizar IP
+              </button>
+            </div>
+          `;
+        }
+      }
+
       return `
       <article class="device-card ${cardClass}" data-device-id="${escapeHtml(dev.id)}">
         <div class="device-top">
@@ -368,11 +412,13 @@ function renderDevicesGrid(containerId, devices, isSavedList) {
             <div class="device-icon">${iconEmoji}</div>
             <div>
               <h3 class="device-name">${escapeHtml(dev.name)}</h3>
-              <p class="device-ip-line">${escapeHtml(dev.ip)}${dev.adb_model ? ` • ${escapeHtml(dev.adb_model)}` : ""}</p>
+              <p class="device-ip-line">${escapeHtml(dev.ip)}${dev.adb_model ? ` • ${escapeHtml(dev.adb_model)}` : ""} • <span class="last-seen-tag">${escapeHtml(formatLastActive(dev))}</span></p>
             </div>
           </div>
           ${statusBadgeHtml(dev.status)}
         </div>
+
+        ${dhcpBlock}
 
         <div class="port-row">
           <label for="port-${escapeHtml(dev.id)}">Porta:</label>
@@ -389,6 +435,23 @@ function renderDevicesGrid(containerId, devices, isSavedList) {
           <button type="button" class="btn btn-ghost btn-xs" data-nmap-ip="${escapeHtml(dev.ip)}" title="Escanear portas via Nmap (fallback)">
             🔎 Nmap
           </button>
+        </div>
+
+        <div class="quick-actions-row">
+          <span class="quick-label">Ações ADB:</span>
+          <button type="button" class="btn btn-ghost btn-xs" data-adb-action="screenshot" title="Capturar tela do Android direto para ~/Imagens/Posts/ + clipboard">
+            📸 Print
+          </button>
+          <button type="button" class="btn btn-ghost btn-xs" data-adb-action="wakeup" title="Acordar tela física do dispositivo">
+            ☀️ Acordar
+          </button>
+          <button type="button" class="btn btn-ghost btn-xs" data-adb-action="media_scan" title="Forçar rescan do MediaStore (interno + cartão SD) para Galeria e Namida">
+            🔄 Mídia
+          </button>
+          <button type="button" class="btn btn-ghost btn-xs" data-install-apk-btn title="Instalar arquivo .apk do PC via ADB Wi-Fi">
+            📦 APK
+          </button>
+          <input type="file" accept=".apk" class="hidden" data-apk-file-input />
         </div>
 
         <div class="mode-selector">
@@ -413,7 +476,7 @@ function renderDevicesGrid(containerId, devices, isSavedList) {
         <div class="card-actions">
           <div class="card-actions-left">
             <button type="button" class="btn btn-primary" data-connect-btn>
-              ▶ Conectar &amp; Abrir
+              ${dev.status === "mirroring" ? "🔄 Reconectar (aplicar)" : "▶ Conectar &amp; Abrir"}
             </button>
             <button type="button" class="btn btn-secondary btn-sm" data-pair-device>
               🔗 Parear
@@ -475,10 +538,31 @@ function renderDevicesGrid(containerId, devices, isSavedList) {
       loadState({ fast: true, quiet: true });
     });
 
+    // Helper para auto-salvar perfil do dispositivo salvo
+    async function autoSaveProfile() {
+      if (!dev.saved) return;
+      try {
+        await apiFetch("/api/devices", {
+          method: "POST",
+          body: {
+            id: dev.id,
+            name: dev.name,
+            ip: dev.ip,
+            icon: dev.icon || "phone",
+            notes: dev.notes || "",
+            profile: prof,
+          },
+        });
+      } catch {
+        // Silencioso; será salvo no próximo conectar
+      }
+    }
+
     // Botões de modo scrcpy
     card.querySelectorAll("[data-set-mode]").forEach((btn) => {
       btn.addEventListener("click", () => {
         prof.mode = btn.dataset.setMode;
+        autoSaveProfile();
         renderAll();
       });
     });
@@ -487,6 +571,7 @@ function renderDevicesGrid(containerId, devices, isSavedList) {
     card.querySelectorAll("[data-prof-bool]").forEach((chk) => {
       chk.addEventListener("change", () => {
         prof[chk.dataset.profBool] = chk.checked;
+        autoSaveProfile();
       });
     });
 
@@ -495,15 +580,27 @@ function renderDevicesGrid(containerId, devices, isSavedList) {
         const key = el.dataset.profField;
         const val = el.value;
         prof[key] = key === "max_fps" || key === "max_size" ? Number(val) : val;
+        autoSaveProfile();
       });
     });
 
-    // Botão Conectar & Abrir
+    // Botão Conectar & Abrir (ou Reconectar aplicando novas opções se já estiver espelhando)
     card.querySelector("[data-connect-btn]")?.addEventListener("click", async (e) => {
       const btn = e.currentTarget;
       const chosenPort = (portInput?.value || "").trim();
+      const isReconnecting = dev.status === "mirroring" && (dev.sessions || []).length > 0;
       btn.disabled = true;
-      btn.textContent = "⏳ Conectando...";
+      btn.textContent = isReconnecting ? "🔄 Reiniciando..." : "⏳ Conectando...";
+
+      if (isReconnecting) {
+        for (const sess of dev.sessions) {
+          await apiFetch("/api/session/stop", {
+            method: "POST",
+            body: { session_id: sess.session_id },
+          });
+        }
+        await new Promise((r) => setTimeout(r, 350));
+      }
 
       const { data } = await apiFetch("/api/connect", {
         method: "POST",
@@ -517,20 +614,109 @@ function renderDevicesGrid(containerId, devices, isSavedList) {
       });
 
       btn.disabled = false;
-      btn.textContent = "▶ Conectar & Abrir";
+      btn.textContent = dev.status === "mirroring" ? "🔄 Reconectar (aplicar)" : "▶ Conectar & Abrir";
 
       if (data.ok) {
-        showToast(`${dev.name} aberto com sucesso!`, "ok");
+        showToast(
+          isReconnecting ? `${dev.name} reconectado com as novas opções!` : `${dev.name} aberto com sucesso!`,
+          "ok"
+        );
         if (data.warning) showToast(data.warning, "warn", 6000);
         loadState({ fast: true, quiet: true });
       } else {
         showToast(data.error || "Falha ao conectar.", "err", 6500);
         if (data.needs_pairing) {
-          // Abre opção clara sem forçar, mas já facilitando
           document.getElementById("console-details").open = true;
         }
         loadState({ fast: true, quiet: true });
       }
+    });
+
+    // Ações rápidas ADB (Print, Acordar, Rescan MediaStore)
+    card.querySelectorAll("[data-adb-action]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const action = btn.dataset.adbAction;
+        const prevText = btn.textContent;
+        const chosenPort = (portInput?.value || "").trim();
+        btn.disabled = true;
+        btn.textContent = "⏳...";
+        const { data } = await apiFetch("/api/device/action", {
+          method: "POST",
+          body: { name: dev.name, ip: dev.ip, port: chosenPort, action },
+        });
+        btn.disabled = false;
+        btn.textContent = prevText;
+        if (data.ok) {
+          showToast(data.message || "Ação concluída!", "ok", 5000);
+          loadState({ fast: true, quiet: true });
+        } else {
+          showToast(data.error || "Falha na ação ADB.", "err", 6000);
+        }
+      });
+    });
+
+    // Instalar APK via Wi-Fi
+    const apkBtn = card.querySelector("[data-install-apk-btn]");
+    const apkInput = card.querySelector("[data-apk-file-input]");
+    apkBtn?.addEventListener("click", () => apkInput?.click());
+    apkInput?.addEventListener("change", async () => {
+      const file = apkInput.files?.[0];
+      apkInput.value = "";
+      if (!file) return;
+      const chosenPort = (portInput?.value || "").trim();
+      const prevText = apkBtn.textContent;
+      apkBtn.disabled = true;
+      apkBtn.textContent = "⏳ Instalando...";
+      showToast(`Enviando ${file.name} para ${dev.name}...`, "info", 4000);
+      try {
+        const qs = new URLSearchParams({
+          ip: dev.ip,
+          port: chosenPort,
+          name: dev.name,
+          filename: file.name,
+        });
+        const resp = await fetch(`/api/device/install-apk?${qs.toString()}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/octet-stream" },
+          body: file,
+        });
+        const data = await resp.json();
+        if (resp.ok && data.ok) {
+          showToast(data.message || `${file.name} instalado!`, "ok", 6000);
+        } else {
+          showToast(data.error || "Falha ao instalar APK.", "err", 7000);
+        }
+      } catch (err) {
+        showToast(`Erro no upload do APK: ${err.message}`, "err", 6000);
+      } finally {
+        apkBtn.disabled = false;
+        apkBtn.textContent = prevText;
+        loadState({ fast: true, quiet: true });
+      }
+    });
+
+    // Anti-DHCP: atualizar IP de um dispositivo salvo
+    async function applyDhcpUpdate(targetSavedId, triggerBtn) {
+      if (!targetSavedId) return;
+      triggerBtn.disabled = true;
+      const { data } = await apiFetch("/api/devices/update-ip", {
+        method: "POST",
+        body: { device_id: targetSavedId, new_ip: dev.ip },
+      });
+      triggerBtn.disabled = false;
+      if (data.ok) {
+        showToast(data.message || "IP atualizado!", "ok", 5000);
+        loadState({ fast: true, quiet: true });
+      } else {
+        showToast(data.error || "Falha ao atualizar IP.", "err", 5500);
+      }
+    }
+    card.querySelector("[data-dhcp-update]")?.addEventListener("click", (e) => {
+      applyDhcpUpdate(e.currentTarget.dataset.dhcpUpdate, e.currentTarget);
+    });
+    card.querySelector("[data-dhcp-apply]")?.addEventListener("click", (e) => {
+      const sel = card.querySelector("[data-dhcp-select]");
+      if (sel?.value) applyDhcpUpdate(sel.value, e.currentTarget);
     });
 
     // Botão Parear pré-preenchido
