@@ -4,16 +4,13 @@
 # ==============================================================================
 set -euo pipefail
 
-APP_DIR="/home/jeronimo/G-Sync/06_Projetos/adb-wireless-manager"
+APP_DIR="${ADB_MANAGER_DIR:-$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)}"
 HOST="127.0.0.1"
 PORT="18770"
 URL="http://${HOST}:${PORT}"
 LOG_FILE="/tmp/adb_wireless_manager.log"
 
 case "${1:-}" in
-    --wofi)
-        exec "$HOME/.local/bin/conectar-dispositivo-wofi.bak"
-        ;;
     --stop)
         pkill -f "$APP_DIR/server.py" && echo "Servidor encerrado." || echo "Servidor não estava rodando."
         exit 0

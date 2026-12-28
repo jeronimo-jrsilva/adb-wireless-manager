@@ -1,4 +1,7 @@
-# Ignorar arquivos locais de configuração e logs
+# Ignorar arquivos locais de configuração, caches e logs
 devices.conf
+__pycache__/
+*.pyc
 *.log
+*.bak
 .DS_Store
